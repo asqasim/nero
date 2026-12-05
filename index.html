@@ -137,6 +137,7 @@
         .component .art { position: absolute; inset: 0; pointer-events: none; }
         .component.selected .art { outline: 1px dashed #3b82f6; outline-offset: 1px; }
         .btn-hit { position: absolute; border-radius: 50%; cursor: pointer; pointer-events: auto; }
+        .kc-hit { position: absolute; border-radius: 6px; cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent; user-select: none; }
         .kp-hit, .dip-hit { position: absolute; border-radius: 3px; cursor: pointer; pointer-events: auto; }
         .kp-hit:hover, .dip-hit:hover { background: rgba(255,255,255,.14); }
         .pin-lbl { font-size: .95rem; }
@@ -426,7 +427,14 @@
         .popover-delete:hover {
             background: #fee2e2;
         }
-            .component.is-z .art, .component.is-z > img { opacity: .45; }
+            /* panel mode: the circuit becomes a device. Only parts flagged "Show on panel" stay; wiring, pins and editing UI are hidden. */
+        body.panel-mode #library-panel, body.panel-mode #props-panel, body.panel-mode #offscreen-pill, body.panel-mode #floating-controls, body.panel-mode #wire-layer,
+        body.panel-mode .node, body.panel-mode .comp-label, body.panel-mode .rz, body.panel-mode #selection-box, body.panel-mode .component.off-panel { display: none !important; }
+        body.panel-mode #canvas-container { background-color: #e9edf3; cursor: grab; } body.panel-mode #canvas-container:active { cursor: grabbing; }
+        #panel-bar { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 40; background: #3730a3; color: #fff; border-radius: 999px; padding: 6px 8px 6px 16px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font: 600 13px system-ui; display: flex; gap: 10px; align-items: center; }
+        #panel-bar button { background: rgba(255,255,255,.16); color: #fff; border-radius: 999px; padding: 4px 12px; font-weight: 700; } #panel-bar button:hover { background: rgba(255,255,255,.28); } #panel-bar button.primary { background: #fff; color: #3730a3; }
+        #props-panel .pp-key.capturing { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+        .component.is-z .art, .component.is-z > img { opacity: .45; }
         .component.contend { filter: drop-shadow(0 0 5px #ef476f) drop-shadow(0 0 2px #ef476f); }
     </style>
 </head>
@@ -490,7 +498,7 @@
         <!-- CANVAS VIEW -->
         <div id="view-CANVAS" class="relative flex h-full w-full">
             <!-- LEFT PANEL: Component Library -->
-            <div class="w-56 bg-white border-r border-gray-300 flex flex-col shadow-xl z-30 h-full flex-shrink-0">
+            <div id="library-panel" class="w-56 bg-white border-r border-gray-300 flex flex-col shadow-xl z-30 h-full flex-shrink-0">
                 <div
                     class="p-3 bg-gray-50 border-b border-gray-200 text-xs font-bold text-gray-400 uppercase tracking-wider">
                     Components</div>
@@ -501,7 +509,7 @@
             <div class="flex-1 relative overflow-hidden bg-gray-100 cursor-default" id="canvas-container">
 
                 <!-- Floating Controls -->
-                <div
+                <div id="floating-controls"
                     class="absolute bottom-6 left-6 bg-white p-2 rounded-full shadow-lg border border-gray-200 flex gap-2 z-40 items-center">
                     <button id="btn-zoom-out" class="p-2 hover:bg-gray-100 rounded-full text-gray-600"
                         title="Zoom Out"><i data-lucide="minus" class="w-4 h-4"></i></button>
@@ -517,6 +525,10 @@
                     <button onclick="toggleWireMode()" id="btn-wire-mode"
                         class="px-2 py-2 hover:bg-gray-100 rounded-full text-gray-600 flex items-center gap-1"
                         title="Wire style: curved / 90° right-angle"><i data-lucide="route" class="w-4 h-4"></i><span id="wire-mode-label" class="text-xs font-bold">Curved</span></button>
+                    <div class="w-px h-4 bg-gray-300 mx-1"></div>
+
+                    <button onclick="setPanelMode(true)" id="btn-panel" class="px-2 py-2 hover:bg-gray-100 rounded-full text-gray-600 flex items-center gap-1"
+                        title="Panel mode (P): hide the wiring and use the circuit like a device"><i data-lucide="layout-dashboard" class="w-4 h-4"></i><span class="text-xs font-bold">Panel</span></button>
                     <div class="w-px h-4 bg-gray-300 mx-1"></div>
 
                     <!-- MODIFIED: Removed Collections and Save buttons -->
@@ -807,13 +819,22 @@
         };
         const COMP_DEFS = {
             SWITCH: { name: 'Switch', cat: 'Inputs', custom: true, tile: 'SWITCH', thumb: 'switch_off', size: () => [80, 48], pins: () => [{ kind: 'out', idx: 0, x: 80, y: 24, dir: [1, 0] }],
-                      render: (c, art) => { const S = ART_SCALE; art.innerHTML = artImg(c.value ? 'switch_on' : 'switch_off')
-                          + `<div class="sw-hit" data-sw="${c.id}" style="left:${16 * S}px;top:${15 * S}px;width:${48 * S}px;height:${18 * S}px"></div>`; } },
+                      defaults: { params: { label: '', color: 'default', hotkey: '' } }, params: () => HK_PARAMS, hotkey: { match: (c, k) => hotkeyOf(c) === k && 1, down: (c) => { toggleSwitch(c.id); }, up: () => { } },
+                      render: (c, art) => { const S = ART_SCALE, p = c.params || {}, col = HK_COLORS[p.color] || '#475569';
+                          art.innerHTML = artImg(c.value ? 'switch_on' : 'switch_off') + `<div class="sw-hit" data-sw="${c.id}" title="${escHtml(hkTitle(c, 'Switch'))}" style="left:${16 * S}px;top:${15 * S}px;width:${48 * S}px;height:${18 * S}px"></div>`
+                              + `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 48" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible">`
+                              + (p.label ? `<text x="40" y="-4" font-family="${UIF}" font-size="${hkFont(p.label, 10)}" font-weight="800" text-anchor="middle" fill="${col}">${escHtml(p.label)}</text>` : '')
+                              + (hotkeyOf(c) ? `<text x="40" y="58" font-family="${MONO}" font-size="7.5" font-weight="700" text-anchor="middle" fill="#94a3b8">[${escHtml(keyLabel(hotkeyOf(c)))}]</text>` : '') + `</svg>`; } },
             CONST: { name: 'Constant', cat: 'Inputs', custom: true, tile: 'CONSTANT', thumb: 'const_1', size: () => [64, 48], pins: () => [{ kind: 'out', idx: 0, x: 64, y: 24, dir: [1, 0] }],
                      params: [{ key: 'value', label: 'Value', type: 'enum', values: [0, 1] }], render: (c, art) => { art.innerHTML = artImg(c.value ? 'const_1' : 'const_0'); } },
             BUTTON: { name: 'Push button', cat: 'Inputs', custom: true, tile: 'BUTTON', thumb: 'button_up', size: () => [64, 64], pins: () => [{ kind: 'out', idx: 0, x: 64, y: 32, dir: [1, 0] }],
-                      render: (c, art) => { const S = ART_SCALE; art.innerHTML = artImg(c.value ? 'button_down' : 'button_up')
-                          + `<div class="btn-hit" data-btn="${c.id}" style="left:${17 * S}px;top:${17 * S}px;width:${28 * S}px;height:${28 * S}px"></div>`; } },
+                      defaults: { params: { label: '', color: 'default', hotkey: '' } }, params: () => HK_PARAMS, hotkey: { match: (c, k) => hotkeyOf(c) === k && 1, down: (c) => hkPress(c, 1), up: (c) => hkPress(c, 0) },
+                      render: (c, art) => { const S = ART_SCALE, p = c.params || {}, col = HK_COLORS[p.color], dy = c.value ? 1.2 : 0;
+                          art.innerHTML = artImg(c.value ? 'button_down' : 'button_up') + `<div class="btn-hit" data-btn="${c.id}" title="${escHtml(hkTitle(c, 'Button'))}" style="left:${17 * S}px;top:${17 * S}px;width:${28 * S}px;height:${28 * S}px"></div>`
+                              + `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible">`
+                              + (col ? `<circle cx="32" cy="${32 + dy}" r="12.5" fill="${col}" style="mix-blend-mode:color"/>` : '')
+                              + (p.label ? `<text x="32" y="${35.2 + dy}" font-family="${UIF}" font-size="${hkFont(p.label, 12)}" font-weight="800" text-anchor="middle" fill="#fff" stroke="rgba(0,0,0,.55)" stroke-width="1.6" paint-order="stroke">${escHtml(p.label)}</text>` : '')
+                              + (hotkeyOf(c) ? `<text x="32" y="72" font-family="${MONO}" font-size="7.5" font-weight="700" text-anchor="middle" fill="#94a3b8">[${escHtml(keyLabel(hotkeyOf(c)))}]</text>` : '') + `</svg>`; } },
             PROBE: { name: 'Probe', cat: 'Outputs', custom: true, tile: 'PROBE', thumb: 'probe_hi', size: () => [64, 44], pins: () => [{ kind: 'in', idx: 0, x: 0, y: 22, dir: [-1, 0] }],
                      render: (c, art) => { art.innerHTML = artImg(c.value ? 'probe_hi' : 'probe_lo'); } },
             LEDBAR: { name: 'LED bar', cat: 'Outputs', custom: true, tile: 'LED BAR', thumb: 'led_bar8', defaults: { params: { leds: 8, color: 'gradient' } },
@@ -854,7 +875,7 @@
         // legacy parts need roles/labels only
         const ROLE = { SWITCH: 'source', BUTTON: 'source', CONST: 'source', NOTE: 'organizer', FRAME: 'organizer', BANNER: 'organizer', BOOKMARK: 'organizer' };
         const roleOf = (c) => ROLE[c.type] || 'logic';
-        const isInputComp = (c) => c.type === 'PORT_IN' || c.type === 'SWITCH' || c.type === 'BUTTON' || c.type === 'KEYPAD' || c.type === 'DIP' || c.type === 'CLOCK';
+        const isInputComp = (c) => c.type === 'PORT_IN' || c.type === 'SWITCH' || c.type === 'BUTTON' || c.type === 'KEYPAD' || c.type === 'CALCPAD' || c.type === 'DIP' || c.type === 'CLOCK';
         const isOutputComp = (c) => c.type === 'PORT_OUT' || c.type === 'BULB' || c.type === 'PROBE' || c.type === 'BUZZER';
         function inputCount(c) {
             if (NGATES.has(c.type)) return Math.min(8, Math.max(2, (c.params && c.params.inputs) || 2));
@@ -897,8 +918,26 @@
 
         // ---- properties panel ----
         let ppKey = null;
-        const paramSchema = (c) => { if (NGATES.has(c.type)) return GATE_PARAMS; const p = COMP_DEFS[c.type] && COMP_DEFS[c.type].params; return typeof p === 'function' ? p(c) : (p || null); };
-        const getParam = (c, k) => k === 'value' ? c.value : k === 'num' ? kpNum(c) : (c.params || {})[k];
+        // ---- labels, colors and hotkeys for input parts ----
+        const UIF = "system-ui, -apple-system, 'Segoe UI', sans-serif";
+        const HK_COLORS = { red: '#ef4444', green: '#22c55e', blue: '#3b82f6', amber: '#f59e0b', purple: '#a855f7', gray: '#64748b' };
+        const HK_PARAMS = [{ key: 'label', label: 'Label', type: 'string' }, { key: 'color', label: 'Color', type: 'enum', values: ['default', ...Object.keys(HK_COLORS)] }, { key: 'hotkey', label: 'Hotkey (panel mode)', type: 'key' }];
+        const HK_NAMED = new Set(['space', 'enter', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
+        const hotkeyOf = (c) => (c.params || {}).hotkey || '';
+        const hkFont = (s, base) => Math.max(6.2, base - Math.max(0, String(s).length - 2) * 1.3);
+        const hkTitle = (c, what) => ((c.params || {}).label || what) + (hotkeyOf(c) ? `  [key: ${keyLabel(hotkeyOf(c))}]` : '');
+        function eventKeyName(e) { const k = e.key; return k === ' ' ? 'space' : k.length === 1 ? k.toLowerCase() : k.toLowerCase(); }
+        function normKey(name) { return (name && (name.length === 1 || HK_NAMED.has(name))) ? name : null; }               // null = not usable as a hotkey
+        function keyLabel(k) { return !k ? 'None' : k === 'space' ? 'Space' : k.length === 1 ? k.toUpperCase() : ({ enter: 'Enter', arrowup: '\u2191', arrowdown: '\u2193', arrowleft: '\u2190', arrowright: '\u2192' })[k] || k; }
+        function hkPress(c, v) { if (c.value === v) return; c.value = v; refreshArt(c); simulateLogic(); }
+
+        // Panel mode: parts that make sense on a device face (inputs, displays, labels). Each has a "Show on panel" switch; a part's own choice wins over this default.
+        const PANEL_TYPES = new Set(['SWITCH', 'BUTTON', 'CLOCK', 'KEYPAD', 'CALCPAD', 'DIP', 'BULB', 'PROBE', 'LEDBAR', 'SEG7RAW', 'SEG7_HEX', 'DISP_BIN', 'DISP_OCT', 'DISP_DEC', 'DISP_HEX', 'DISP_ASCII', 'SCOPE', 'BUZZER', 'NOTE', 'FRAME', 'BANNER']);
+        const panelCapable = (c) => PANEL_TYPES.has(c.type) || (c.params || {}).panel !== undefined;
+        const onPanel = (c) => { const v = (c.params || {}).panel; return v === undefined ? PANEL_TYPES.has(c.type) : !!v; };
+        const PANEL_PARAM = { key: 'panel', label: 'Show on panel', type: 'bool' };
+        const paramSchema = (c) => { if (NGATES.has(c.type)) return GATE_PARAMS; const p0 = COMP_DEFS[c.type] && COMP_DEFS[c.type].params, p = typeof p0 === 'function' ? p0(c) : (p0 || null); return PANEL_TYPES.has(c.type) ? [...(p || []), PANEL_PARAM] : p; };
+        const getParam = (c, k) => k === 'value' ? c.value : k === 'panel' ? onPanel(c) : k === 'num' ? kpNum(c) : (c.params || {})[k];
         function setParam(c, k, v, commit) {
             c.params = c.params || {}; const D0 = COMP_DEFS[c.type] || {}; if (c.type === 'BUZZER') Sound.off(c.id);
             if (k === 'value') c.value = v; else if (k === 'num') kpSetNum(c, v); else c.params[k] = v;
@@ -943,6 +982,15 @@
                 else if (p.type === 'bool') { inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!val; inp.onchange = () => setParam(c, p.key, inp.checked); }
                 else if (p.type === 'swatch') { inp = document.createElement('div'); inp.className = 'pp-sw';
                     p.options.forEach(([v, col]) => { const b = document.createElement('button'); b.type = 'button'; b.title = v; b.style.background = col; if (v === val) b.className = 'on'; b.onclick = () => setParam(c, p.key, v); inp.appendChild(b); }); }
+                else if (p.type === 'key') { inp = document.createElement('button'); inp.type = 'button'; inp.className = 'pp-btn pp-key'; inp.textContent = keyLabel(val); inp.title = 'Click, then press a key. Backspace clears, Esc cancels.';
+                    inp.onclick = () => { inp.textContent = 'Press a key\u2026'; inp.classList.add('capturing'); inp.blur();
+                        const h = (ev) => { ev.preventDefault(); ev.stopPropagation(); window.removeEventListener('keydown', h, true); inp.classList.remove('capturing');
+                            if (ev.key === 'Escape') { inp.textContent = keyLabel(hotkeyOf(c)); return; }
+                            const nk = (ev.key === 'Backspace' || ev.key === 'Delete') ? '' : normKey(eventKeyName(ev));
+                            if (nk === null) { toast('That key can\u2019t be used as a hotkey.'); inp.textContent = keyLabel(hotkeyOf(c)); return; }
+                            if (nk && state.components.some(o => o !== c && hotkeyOf(o) === nk)) toast(`${keyLabel(nk)} is also used by another part.`);
+                            setParam(c, p.key, nk); inp.textContent = keyLabel(nk); };
+                        window.addEventListener('keydown', h, true); }; }
                 else if (p.type === 'action') { inp = document.createElement('button'); inp.type = 'button'; inp.className = 'pp-btn'; inp.textContent = p.label; inp.onclick = () => p.run(c); }
                 row.appendChild(inp); body.appendChild(row);
             });
@@ -1376,7 +1424,7 @@
             });
         }
         const cloneJ = (o) => JSON.parse(JSON.stringify(o));
-        function reloadCanvas() { DOM.componentLayer.innerHTML = ''; DOM.wireLayer.innerHTML = ''; state.components.forEach(c => createComponentDOM(c)); state.selection = []; renderSelection(); requestAnimationFrame(() => { renderWires(); simulateLogic(); updateLabels(); updatePropsPanel(); }); }
+        function reloadCanvas() { if (state.panel) setPanelMode(false, true); DOM.componentLayer.innerHTML = ''; DOM.wireLayer.innerHTML = ''; state.components.forEach(c => createComponentDOM(c)); state.selection = []; renderSelection(); requestAnimationFrame(() => { renderWires(); simulateLogic(); updateLabels(); updatePropsPanel(); }); }
         function resetHistory() { historyStack.length = 0; historyIndex = -1; saveState(); }
         function pruneModuleWires() {                                      // drop wires that point at pins an edited definition no longer has
             const by = new Map(state.components.filter(c => c.type === 'MODULE').map(c => [c.id, [modNIn(c), modNOut(c)]]));
@@ -1427,6 +1475,87 @@
             state.components.push(inst); reloadCanvas(); state.selection = [inst.id]; saveState(); toast(`Created ${name} (${P.ins.length} in, ${P.outs.length} out) \u2014 double-click it to edit`);
         }
         window.moduleFromSelection = moduleFromSelection; window.enterModuleById = (id) => { const c = state.components.find(x => x.id === id); if (c) enterModule(c); }; window.exitModule = exitModule;
+
+        // ================= calculator keypad =================
+        // 14 outputs: D0-D3 (BCD digit, latched = the last digit pressed), DIG (a digit key is down), then ADD SUB MUL DIV EQ CLR DEL DOT NEG (each high while its key is down).
+        // Keys can be pressed with the mouse (hold) or the physical keyboard (panel mode, unless the part's "Physical keyboard" switch is off). Several keys can be down at once.
+        const CALC_W = 212, CALC_H = 266, CALC_PINS = ['D0', 'D1', 'D2', 'D3', 'DIG', 'ADD', 'SUB', 'MUL', 'DIV', 'EQ', 'CLR', 'DEL', 'DOT', 'NEG'];
+        const CALC_BIT = { add: 5, sub: 6, mul: 7, div: 8, eq: 9, clr: 10, del: 11, dot: 12, neg: 13 };
+        const CALC_KEYS = (() => {                                          // id, label, column, row, row-span, kind
+            const g = [['clr', 'C', 0, 0, 1, 'clr'], ['del', '\u232b', 1, 0, 1, 'fn'], ['div', '\u00f7', 2, 0, 1, 'op'], ['mul', '\u00d7', 3, 0, 1, 'op'],
+                ['7', '7', 0, 1, 1, 'd'], ['8', '8', 1, 1, 1, 'd'], ['9', '9', 2, 1, 1, 'd'], ['sub', '\u2212', 3, 1, 1, 'op'],
+                ['4', '4', 0, 2, 1, 'd'], ['5', '5', 1, 2, 1, 'd'], ['6', '6', 2, 2, 1, 'd'], ['add', '+', 3, 2, 1, 'op'],
+                ['1', '1', 0, 3, 1, 'd'], ['2', '2', 1, 3, 1, 'd'], ['3', '3', 2, 3, 1, 'd'], ['eq', '=', 3, 3, 2, 'eq'],
+                ['neg', '\u00b1', 0, 4, 1, 'fn'], ['0', '0', 1, 4, 1, 'd'], ['dot', '.', 2, 4, 1, 'fn']];
+            return g.map(([id, label, col, row, span, kind]) => ({ id, label, kind, x: 26 + col * 32, y: 12 + row * 47, w: 28, h: 43 * span + 4 * (span - 1) }));
+        })();
+        const CALC_STYLE = { d: ['#f1f5f9', '#cbd5e1', '#0f172a'], fn: ['#94a3b8', '#64748b', '#0f172a'], op: ['#fbbf24', '#d97706', '#451a03'], clr: ['#f87171', '#b91c1c', '#450a0a'], eq: ['#34d399', '#047857', '#022c22'] };
+        const CALC_DOWN = new Map();                                        // part id -> Set of key ids currently held (live input, never saved)
+        const calcKeyboard = (c) => (c.params || {}).keyboard !== false;
+        function calcValue(c, down) {
+            let v = c.value & 15; if (!down) return v;
+            down.forEach(k => { if (/^\d$/.test(k)) v |= 16; else v |= (1 << CALC_BIT[k]); }); return v;
+        }
+        function calcSet(c, key, isDown) {
+            let d = CALC_DOWN.get(c.id); if (!d) CALC_DOWN.set(c.id, d = new Set());
+            if (isDown) { if (d.has(key)) return; d.add(key); if (/^\d$/.test(key)) c.value = (c.value & ~15) | +key; } else { if (!d.has(key)) return; d.delete(key); }
+            c.value = calcValue({ value: c.value & 15 }, d); refreshArt(c); simulateLogic();
+        }
+        function calcReleaseAll(c) { const d = CALC_DOWN.get(c.id); if (d && d.size) { d.clear(); c.value &= 15; refreshArt(c); simulateLogic(); } }
+        // ---- key queue: wire the RDY pin and presses are queued, then released one at a time as short pulses, each only once the circuit reports ready ----
+        // Pulse -> wait for RDY to drop (the circuit took the key; times out for keys the circuit ignores) -> wait for RDY to rise -> next key. Unwired RDY = no queue.
+        const CALC_Q = new Map(), CALC_FLASH = new Map(), CALC_PULSE_MS = 350, CALC_TAKE_MS = 600, CALC_QMAX = 32;
+        const calcPaced = (c) => pinConnected(c, 0);
+        function calcInput(c, key, isDown) {                                // every UI / keyboard press goes through here
+            if (!calcPaced(c)) { calcSet(c, key, isDown); return; }
+            if (!isDown) return;
+            let Q = CALC_Q.get(c.id); if (!Q) CALC_Q.set(c.id, Q = { q: [], st: 'idle', until: 0, key: null });
+            if (Q.q.length < CALC_QMAX) Q.q.push(key);
+            const fl = CALC_FLASH.get(c.id) || new Set(); fl.add(key); CALC_FLASH.set(c.id, fl); refreshArt(c);        // instant feedback, even though the key is emitted later
+            setTimeout(() => { fl.delete(key); refreshArt(c); }, 140);
+        }
+        let calcTicking = false;
+        function calcTick() {                                               // runs after every simulation pass (calcSet re-enters the simulator, hence the guard)
+            if (calcTicking) return; calcTicking = true; try { calcTick0(); } finally { calcTicking = false; }
+        }
+        function calcTick0() {
+            const now = performance.now();
+            state.components.forEach(c => {
+                if (c.type !== 'CALCPAD') return; const paced = calcPaced(c); if (c._paced !== paced) { c._paced = paced; refreshArt(c); }
+                const Q = CALC_Q.get(c.id); if (!Q) return; const before = Q.q.length;
+                if (Q.st === 'pulse' && now >= Q.until) { Q.st = 'taking'; Q.until = now + CALC_TAKE_MS; calcSet(c, Q.key, false); }
+                else if (Q.st === 'taking' && (!c._rdy || now >= Q.until)) Q.st = 'ready';
+                if (Q.st === 'ready' && (c._rdy || !paced)) Q.st = 'idle';
+                if (Q.st === 'idle' && Q.q.length) { Q.key = Q.q.shift(); Q.st = 'pulse'; Q.until = now + CALC_PULSE_MS; calcSet(c, Q.key, true); }
+                if (Q.q.length !== before) refreshArt(c);
+            });
+        }
+        function calcSvg(c) {
+            const down = new Set([...(CALC_DOWN.get(c.id) || []), ...(CALC_FLASH.get(c.id) || [])]), S = ART_SCALE; let g = `<defs><linearGradient id="cb${c.id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b4252"/><stop offset="1" stop-color="#1f232d"/></linearGradient></defs>`
+                + `<rect x="16" y="3" width="182" height="${CALC_H - 6}" rx="9" fill="url(#cb${c.id})" stroke="#0b0d12" stroke-width="2"/><rect x="16" y="3" width="182" height="${CALC_H - 6}" rx="9" fill="none" stroke="#fff" stroke-opacity=".12"/>`
+                + `<line x1="158" y1="12" x2="158" y2="${CALC_H - 26}" stroke="#fff" stroke-opacity=".08"/>`; let hits = '';
+            CALC_KEYS.forEach(k => {
+                const on = down.has(k.id), st = CALC_STYLE[k.kind], dy = on ? 1.5 : 0;
+                g += `<rect x="${k.x}" y="${k.y + 3}" width="${k.w}" height="${k.h}" rx="6" fill="${st[1]}"/><rect x="${k.x}" y="${k.y + dy}" width="${k.w}" height="${k.h - (on ? 0 : 0)}" rx="6" fill="${st[0]}" ${on ? `stroke="#fff" stroke-width="2" stroke-opacity=".9"` : ''} ${on ? 'opacity=".85"' : ''}/>`
+                    + `<text x="${k.x + k.w / 2}" y="${k.y + k.h / 2 + 5.5 + dy}" font-family="${UIF}" font-size="${k.id === 'del' ? 15 : 17}" font-weight="800" text-anchor="middle" fill="${st[2]}">${escHtml(k.label)}</text>`;
+                hits += `<div class="kc-hit" data-calc="${c.id}" data-k="${k.id}" title="${escHtml(k.label)}" style="left:${k.x * S}px;top:${k.y * S}px;width:${k.w * S}px;height:${k.h * S}px"></div>`;
+            });
+            CALC_PINS.forEach((n, i) => { const hi = (c.value >> i) & 1; g += `<circle cx="166" cy="${22 + 16 * i}" r="2.2" fill="${hi ? '#34d399' : '#475569'}"/><text x="196" y="${22 + 16 * i + 3}" font-family="${MONO}" font-size="8" font-weight="700" text-anchor="end" fill="${hi ? '#6ee7b7' : '#8b95a7'}">${n}</text>`; });
+            const Q = CALC_Q.get(c.id), paced = c._paced, depth = Q ? Q.q.length : 0, rdy = !!c._rdy;
+            g += `<line x1="0" y1="${CALC_H - 12}" x2="16" y2="${CALC_H - 12}" stroke="#8aa0a3" stroke-width="3"/><circle cx="26" cy="${CALC_H - 12}" r="2.2" fill="${paced ? (rdy ? '#34d399' : '#f59e0b') : '#475569'}"/>`
+                + `<text x="33" y="${CALC_H - 9}" font-family="${MONO}" font-size="8" font-weight="700" fill="${paced ? (rdy ? '#6ee7b7' : '#fbbf24') : '#8b95a7'}">RDY</text>`
+                + (depth ? `<text x="190" y="${CALC_H - 9}" font-family="${MONO}" font-size="8" font-weight="700" text-anchor="end" fill="#fbbf24">queued ${depth}</text>` : '');
+            return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CALC_W} ${CALC_H}" width="100%" height="100%" style="overflow:visible">${g}</svg>${hits}`;
+        }
+        function calcKeyFor(name) {                                        // physical key -> keypad key id
+            if (/^[0-9]$/.test(name)) return name;
+            return ({ '+': 'add', '-': 'sub', '*': 'mul', x: 'mul', '/': 'div', '=': 'eq', enter: 'eq', '.': 'dot', ',': 'dot', backspace: 'del', c: 'clr', delete: 'clr', n: 'neg' })[name] || false;
+        }
+        LIVE.calcpad = { type: 'CALCPAD', gate: { inputs: 1, outputs: 14 }, role: 'source', def: { rotatable: false, size: () => [CALC_W, CALC_H], defaults: { params: { keyboard: true } },
+            pins: () => [{ kind: 'in', idx: 0, x: 0, y: CALC_H - 12, dir: [-1, 0] }].concat(CALC_PINS.map((n, k) => ({ kind: 'out', idx: k, x: CALC_W, y: 22 + 16 * k, dir: [1, 0] }))),
+            params: [{ key: 'keyboard', label: 'Physical keyboard (panel mode)', type: 'bool' }],
+            hotkey: { match: (c, name) => calcKeyboard(c) && calcKeyFor(name), down: (c, k) => calcInput(c, k, true), up: (c, k) => calcInput(c, k, false) },
+            render: (c, art) => { art.innerHTML = calcSvg(c); } } };
 
         // ================= logic analyzer =================
         // 4 channels, one ring buffer each (4096 samples, outside the saved JSON). Sampled on a fixed grid of *simulation* time, so Run / Pause / Step / Speed
@@ -1921,7 +2050,7 @@
         const LIVE_BY_TYPE = {}; Object.keys(LIVE).forEach(k => { LIVE_BY_TYPE[LIVE[k].type] = LIVE[k]; });
 
         // ---- preview parts: every other part of the library can be placed (inert) so the whole inventory is visible ----
-        const PREVIEW_PARTS = [{"id":"clock_hi","name":"Clock","cat":"Inputs","phase":2,"w":88,"h":64,"pins":[["out",88,32.0,1,0]],"desc":"Periodic input. High/low variants only differ in the LED and the cursor on the waveform.","sim":"Square wave driven by the simulation timeline (not wall-clock): output = floor(t*f*2) % 2 for 50% duty. Needs a tick-based simulator with Run / Pause / Step and a speed slider."},{"id":"in_bus4","name":"4-bit input (hex keypad)","cat":"Inputs","phase":2,"w":88,"h":88,"pins":[["out",88,23.0,1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["out",88,65.0,1,0]],"desc":"Number entry that drives N output pins. Replaces rows of switches when testing adders, counters and ALUs.","sim":"Edit a number (click, type, or arrows); bit k of the value drives output k. Output pin count follows the \"bits\" parameter (pins are regenerated at the same 14-unit pitch)."},{"id":"dip4","name":"DIP switch (4)","cat":"Inputs","phase":2,"w":72,"h":96,"pins":[["out",72,27.0,1,0],["out",72,41.0,1,0],["out",72,55.0,1,0],["out",72,69.0,1,0]],"desc":"Bank of toggle switches; each slider lines up with its output pin.","sim":"N independent latching switches in one body: output i = switch i. Same semantics as N Switch components, but one drag, one label."},{"id":"seg7","name":"7-segment digit (hex decoded)","cat":"Outputs","phase":2,"w":80,"h":104,"pins":[["in",19.0,104,0,1],["in",33.0,104,0,1],["in",47.0,104,0,1],["in",61.0,104,0,1]],"desc":"One hex digit with the decoder built in.","sim":"4 inputs form a hex digit 0-F (D3 = MSB); a built-in decoder lights the segments. Toggle the `lit` class / fill of seg-a..seg-g."},{"id":"display_bin","name":"Number display (BIN)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in BIN. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in BIN. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_oct","name":"Number display (OCT)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in OCT. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in OCT. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_dec","name":"Number display (DEC)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in DEC. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in DEC. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_hex","name":"Number display (HEX)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in HEX. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in HEX. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_ascii","name":"ASCII character display","cat":"Outputs","phase":2,"w":112,"h":100,"pins":[["in",14.0,100,0,1],["in",28.0,100,0,1],["in",42.0,100,0,1],["in",56.0,100,0,1],["in",70.0,100,0,1],["in",84.0,100,0,1],["in",98.0,100,0,1]],"desc":"Dot-matrix character readout; great with counters + ROM text.","sim":"7 inputs = ASCII code (b6 = MSB). A 5x7 bitmap font table maps the code to 35 dots; non-printable codes show a hollow box."},{"id":"scope","name":"Logic analyzer (4 channels)","cat":"Outputs","phase":3,"w":176,"h":104,"pins":[["in",0,31.0,-1,0],["in",0,45.0,-1,0],["in",0,59.0,-1,0],["in",0,73.0,-1,0]],"desc":"Timing diagram viewer: each trace lines up with its input pin.","sim":"Ring buffer per channel (e.g. 4096 samples) written every simulation tick; the canvas redraws traces from it. Needs the tick-based simulator."},{"id":"speaker","name":"Buzzer","cat":"Outputs","phase":3,"w":64,"h":64,"pins":[["in",0,32.0,-1,0]],"desc":"Tone output; makes sequential circuits audible.","sim":"Plays a tone while the input is 1 (WebAudio oscillator gated by the input). Pairs naturally with a Clock."},{"id":"tristate","name":"Tri-state buffer","cat":"Logic blocks","phase":4,"w":64,"h":64,"pins":[["in",0,32.0,-1,0],["out",64,32.0,1,0],["in",28,0,0,-1]],"desc":"Bus driver. Output floats when disabled.","sim":"Y = A when EN = 1, otherwise high-impedance (Z). Needs 4-valued logic (0, 1, Z, X) and bus-contention detection when several drivers share a net."},{"id":"mux2","name":"Multiplexer 2:1","cat":"Logic blocks","phase":2,"w":64,"h":72,"pins":[["in",0,29.0,-1,0],["in",0,43.0,-1,0],["in",32,72,0,1],["out",64,36.0,1,0]],"desc":"Classic 2:1 data selector (trapezoid symbol).","sim":"Y = I[S]. 2 data inputs, 1 select pin(s) (S0 = LSB). One netlist node; selects index the data inputs."},{"id":"mux4","name":"Multiplexer 4:1","cat":"Logic blocks","phase":2,"w":64,"h":112,"pins":[["in",0,35.0,-1,0],["in",0,49.0,-1,0],["in",0,63.0,-1,0],["in",0,77.0,-1,0],["in",25,112,0,1],["in",39,112,0,1],["out",64,56.0,1,0]],"desc":"Classic 4:1 data selector (trapezoid symbol).","sim":"Y = I[S]. 4 data inputs, 2 select pin(s) (S0 = LSB). One netlist node; selects index the data inputs."},{"id":"decoder_2to4","name":"Decoder 2:4","cat":"Logic blocks","phase":2,"w":96,"h":80,"pins":[["in",0,26.0,-1,0],["in",0,40.0,-1,0],["in",0,54.0,-1,0],["out",96,19.0,1,0],["out",96,33.0,1,0],["out",96,47.0,1,0],["out",96,61.0,1,0]],"desc":"Address decoder with enable.","sim":"Y[i] = EN and (A == i). One-hot output; generalises to N:2^N."},{"id":"half_adder","name":"Half adder","cat":"Logic blocks","phase":2,"w":80,"h":64,"pins":[["in",0,25.0,-1,0],["in",0,39.0,-1,0],["out",80,25.0,1,0],["out",80,39.0,1,0]],"desc":"Two-bit adder cell.","sim":"S = A xor B, C = A and B."},{"id":"full_adder","name":"Full adder","cat":"Logic blocks","phase":2,"w":80,"h":80,"pins":[["in",0,26.0,-1,0],["in",0,40.0,-1,0],["in",0,54.0,-1,0],["out",80,33.0,1,0],["out",80,47.0,1,0]],"desc":"Ripple-carry building block.","sim":"S = A xor B xor CIN, COUT = majority(A, B, CIN)."},{"id":"srlatch","name":"SR latch","cat":"Sequential","phase":3,"w":80,"h":64,"pins":[["in",0,25.0,-1,0],["in",0,39.0,-1,0],["out",80,25.0,1,0],["out",80,39.0,1,0]],"desc":"Set / reset latch.","sim":"Q holds state; S=1 sets, R=1 resets, S=R=1 forbidden (flag it). Level sensitive, so it works inside the existing settle loop."},{"id":"dlatch","name":"D latch","cat":"Sequential","phase":3,"w":80,"h":64,"pins":[["in",0,25.0,-1,0],["in",0,39.0,-1,0],["out",80,25.0,1,0],["out",80,39.0,1,0]],"desc":"Transparent latch.","sim":"While EN=1, Q follows D; when EN falls Q keeps the last value."},{"id":"dff","name":"D flip-flop","cat":"Sequential","phase":3,"w":88,"h":88,"pins":[["in",0,37.0,-1,0],["in",0,51.0,-1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["in",44,0,0,-1],["in",44,88,0,1]],"desc":"Edge-triggered D flip-flop with async preset / clear.","sim":"On the rising edge of CLK, Q <- D. Needs previous-CLK memory per node and a two-phase tick: settle combinational logic, then commit all edges at once."},{"id":"jkff","name":"JK flip-flop","cat":"Sequential","phase":3,"w":88,"h":88,"pins":[["in",0,30.0,-1,0],["in",0,44.0,-1,0],["in",0,58.0,-1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["in",44,0,0,-1],["in",44,88,0,1]],"desc":"JK flip-flop.","sim":"Rising edge: 00 hold, 01 reset, 10 set, 11 toggle."},{"id":"tff","name":"T flip-flop","cat":"Sequential","phase":3,"w":88,"h":88,"pins":[["in",0,37.0,-1,0],["in",0,51.0,-1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["in",44,0,0,-1],["in",44,88,0,1]],"desc":"Toggle flip-flop.","sim":"Rising edge with T=1 toggles Q. Divide-by-2 when T is tied high."},{"id":"register4","name":"4-bit register","cat":"Sequential","phase":3,"w":96,"h":96,"pins":[["in",0,27.0,-1,0],["in",0,41.0,-1,0],["in",0,55.0,-1,0],["in",0,69.0,-1,0],["out",96,27.0,1,0],["out",96,41.0,1,0],["out",96,55.0,1,0],["out",96,69.0,1,0],["in",48,0,0,-1],["in",36,96,0,1],["in",60,96,0,1]],"desc":"Parallel-load register.","sim":"On rising CLK with EN=1, Q <- D (RST clears). Bit width is a parameter."},{"id":"counter4","name":"4-bit counter","cat":"Sequential","phase":3,"w":96,"h":96,"pins":[["in",0,34,-1,0],["in",0,48,-1,0],["in",0,62,-1,0],["out",96,20.0,1,0],["out",96,34.0,1,0],["out",96,48.0,1,0],["out",96,62.0,1,0],["out",96,76.0,1,0]],"desc":"Binary counter, drives displays directly.","sim":"On rising CLK with EN=1, count <- count + 1 (mod 2^N); CO pulses at wrap-around. RST clears."},{"id":"shiftreg4","name":"Shift register","cat":"Sequential","phase":3,"w":96,"h":80,"pins":[["in",0,33.0,-1,0],["in",0,47.0,-1,0],["out",96,19.0,1,0],["out",96,33.0,1,0],["out",96,47.0,1,0],["out",96,61.0,1,0]],"desc":"Serial-in, parallel-out shift register.","sim":"On rising CLK every stage takes the value of the previous one; SER enters stage 0."},{"id":"rom","name":"ROM 8x4","cat":"Memory","phase":4,"w":96,"h":80,"pins":[["in",0,26.0,-1,0],["in",0,40.0,-1,0],["in",0,54.0,-1,0],["out",96,19.0,1,0],["out",96,33.0,1,0],["out",96,47.0,1,0],["out",96,61.0,1,0]],"desc":"Read-only lookup table; makes decoders and microcode trivial.","sim":"Combinational read: D = mem[A]. Contents edited in a hex-grid dialog and saved with the project."},{"id":"ram","name":"RAM 8x4","cat":"Memory","phase":4,"w":112,"h":128,"pins":[["in",0,22.0,-1,0],["in",0,36.0,-1,0],["in",0,50.0,-1,0],["in",0,64.0,-1,0],["in",0,78.0,-1,0],["in",0,92.0,-1,0],["in",0,106.0,-1,0],["out",112,43.0,1,0],["out",112,57.0,1,0],["out",112,71.0,1,0],["out",112,85.0,1,0],["in",40,128,0,1],["in",72,128,0,1]],"desc":"Read/write memory.","sim":"Synchronous write on rising CLK when WE=1; asynchronous read of mem[A]. Contents shown in a live hex grid."},{"id":"splitter","name":"Bus splitter","cat":"Bus & wiring","phase":4,"w":48,"h":80,"pins":[["in",0,40,-1,0],["out",48,19.0,1,0],["out",48,33.0,1,0],["out",48,47.0,1,0],["out",48,61.0,1,0]],"desc":"Connects single-bit wires to a bus and back.","sim":"Unpacks an N-bit bus wire into N single-bit nets. Needs multi-bit wires (width attribute on a wire, drawn thicker)."},{"id":"merger","name":"Bus merger","cat":"Bus & wiring","phase":4,"w":48,"h":80,"pins":[["out",48,40,1,0],["in",0,19.0,-1,0],["in",0,33.0,-1,0],["in",0,47.0,-1,0],["in",0,61.0,-1,0]],"desc":"Connects single-bit wires to a bus and back.","sim":"Packs N single-bit nets into one N-bit bus wire. Needs multi-bit wires (width attribute on a wire, drawn thicker)."},{"id":"tunnel","name":"Tunnel (net label)","cat":"Bus & wiring","phase":2,"w":76,"h":32,"pins":[["in",0,16,-1,0]],"desc":"Named connection point; the best cure for wire spaghetti.","sim":"Every tunnel with the same name is electrically the same net. No wire is drawn between them, so big circuits stay readable. Resolved at compile time by merging nets."},{"id":"reroute","name":"Reroute point","cat":"Bus & wiring","phase":2,"w":20,"h":20,"pins":[["in",10.0,10.0,-1,0],["out",10.0,10.0,1,0]],"desc":"Draggable waypoint for tidying a wire. Zero logic, only geometry.","sim":"Stored as a vertex on the wire (not a component). Dragging it reshapes the route; Alt+click removes it."},{"id":"module","name":"Module (sub-circuit)","cat":"Organizers","phase":4,"w":112,"h":96,"pins":[["in",0,34.0,-1,0],["in",0,48.0,-1,0],["in",0,62.0,-1,0],["out",112,41.0,1,0],["out",112,55.0,1,0]],"desc":"Hierarchical block created from a selection. Pins come from the Port components inside it.","sim":"A saved sub-circuit used as a single part. At compile time it is flattened into the parent netlist (with unique prefixes), so all engines (table, music, scope) keep working unchanged. Double-click opens it for editing."},{"id":"port_in","name":"Module port (in)","cat":"Organizers","phase":4,"w":68,"h":32,"pins":[["out",68,16,1,0]],"desc":"Marks a terminal of the sub-circuit you are editing (input); becomes a pin on the Module block.","sim":"Only meaningful inside a module definition; the editor lists them top-to-bottom to order the Module pins."},{"id":"port_out","name":"Module port (out)","cat":"Organizers","phase":4,"w":68,"h":32,"pins":[["in",0,16,-1,0]],"desc":"Marks a terminal of the sub-circuit you are editing (output); becomes a pin on the Module block.","sim":"Only meaningful inside a module definition; the editor lists them top-to-bottom to order the Module pins."}];
+        const PREVIEW_PARTS = [{"id":"clock_hi","name":"Clock","cat":"Inputs","phase":2,"w":88,"h":64,"pins":[["out",88,32.0,1,0]],"desc":"Periodic input. High/low variants only differ in the LED and the cursor on the waveform.","sim":"Square wave driven by the simulation timeline (not wall-clock): output = floor(t*f*2) % 2 for 50% duty. Needs a tick-based simulator with Run / Pause / Step and a speed slider."},{"id":"in_bus4","name":"4-bit input (hex keypad)","cat":"Inputs","phase":2,"w":88,"h":88,"pins":[["out",88,23.0,1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["out",88,65.0,1,0]],"desc":"Number entry that drives N output pins. Replaces rows of switches when testing adders, counters and ALUs.","sim":"Edit a number (click, type, or arrows); bit k of the value drives output k. Output pin count follows the \"bits\" parameter (pins are regenerated at the same 14-unit pitch)."},{"id":"dip4","name":"DIP switch (4)","cat":"Inputs","phase":2,"w":72,"h":96,"pins":[["out",72,27.0,1,0],["out",72,41.0,1,0],["out",72,55.0,1,0],["out",72,69.0,1,0]],"desc":"Bank of toggle switches; each slider lines up with its output pin.","sim":"N independent latching switches in one body: output i = switch i. Same semantics as N Switch components, but one drag, one label."},{"id":"seg7","name":"7-segment digit (hex decoded)","cat":"Outputs","phase":2,"w":80,"h":104,"pins":[["in",19.0,104,0,1],["in",33.0,104,0,1],["in",47.0,104,0,1],["in",61.0,104,0,1]],"desc":"One hex digit with the decoder built in.","sim":"4 inputs form a hex digit 0-F (D3 = MSB); a built-in decoder lights the segments. Toggle the `lit` class / fill of seg-a..seg-g."},{"id":"display_bin","name":"Number display (BIN)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in BIN. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in BIN. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_oct","name":"Number display (OCT)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in OCT. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in OCT. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_dec","name":"Number display (DEC)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in DEC. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in DEC. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_hex","name":"Number display (HEX)","cat":"Outputs","phase":2,"w":128,"h":80,"pins":[["in",15.0,80,0,1],["in",29.0,80,0,1],["in",43.0,80,0,1],["in",57.0,80,0,1],["in",71.0,80,0,1],["in",85.0,80,0,1],["in",99.0,80,0,1],["in",113.0,80,0,1]],"desc":"Multi-digit readout in HEX. Same body for every radix, only the colour tag and digit layout change.","sim":"Inputs (MSB left) form an unsigned/two's-complement integer shown in HEX. Digit count = ceil(bits / log2(radix)) (dec: ceil(bits*0.301)). Re-render glyphs on change only."},{"id":"display_ascii","name":"ASCII character display","cat":"Outputs","phase":2,"w":112,"h":100,"pins":[["in",14.0,100,0,1],["in",28.0,100,0,1],["in",42.0,100,0,1],["in",56.0,100,0,1],["in",70.0,100,0,1],["in",84.0,100,0,1],["in",98.0,100,0,1]],"desc":"Dot-matrix character readout; great with counters + ROM text.","sim":"7 inputs = ASCII code (b6 = MSB). A 5x7 bitmap font table maps the code to 35 dots; non-printable codes show a hollow box."},{"id":"scope","name":"Logic analyzer (4 channels)","cat":"Outputs","phase":3,"w":176,"h":104,"pins":[["in",0,31.0,-1,0],["in",0,45.0,-1,0],["in",0,59.0,-1,0],["in",0,73.0,-1,0]],"desc":"Timing diagram viewer: each trace lines up with its input pin.","sim":"Ring buffer per channel (e.g. 4096 samples) written every simulation tick; the canvas redraws traces from it. Needs the tick-based simulator."},{"id":"speaker","name":"Buzzer","cat":"Outputs","phase":3,"w":64,"h":64,"pins":[["in",0,32.0,-1,0]],"desc":"Tone output; makes sequential circuits audible.","sim":"Plays a tone while the input is 1 (WebAudio oscillator gated by the input). Pairs naturally with a Clock."},{"id":"tristate","name":"Tri-state buffer","cat":"Logic blocks","phase":4,"w":64,"h":64,"pins":[["in",0,32.0,-1,0],["out",64,32.0,1,0],["in",28,0,0,-1]],"desc":"Bus driver. Output floats when disabled.","sim":"Y = A when EN = 1, otherwise high-impedance (Z). Needs 4-valued logic (0, 1, Z, X) and bus-contention detection when several drivers share a net."},{"id":"mux2","name":"Multiplexer 2:1","cat":"Logic blocks","phase":2,"w":64,"h":72,"pins":[["in",0,29.0,-1,0],["in",0,43.0,-1,0],["in",32,72,0,1],["out",64,36.0,1,0]],"desc":"Classic 2:1 data selector (trapezoid symbol).","sim":"Y = I[S]. 2 data inputs, 1 select pin(s) (S0 = LSB). One netlist node; selects index the data inputs."},{"id":"mux4","name":"Multiplexer 4:1","cat":"Logic blocks","phase":2,"w":64,"h":112,"pins":[["in",0,35.0,-1,0],["in",0,49.0,-1,0],["in",0,63.0,-1,0],["in",0,77.0,-1,0],["in",25,112,0,1],["in",39,112,0,1],["out",64,56.0,1,0]],"desc":"Classic 4:1 data selector (trapezoid symbol).","sim":"Y = I[S]. 4 data inputs, 2 select pin(s) (S0 = LSB). One netlist node; selects index the data inputs."},{"id":"decoder_2to4","name":"Decoder 2:4","cat":"Logic blocks","phase":2,"w":96,"h":80,"pins":[["in",0,26.0,-1,0],["in",0,40.0,-1,0],["in",0,54.0,-1,0],["out",96,19.0,1,0],["out",96,33.0,1,0],["out",96,47.0,1,0],["out",96,61.0,1,0]],"desc":"Address decoder with enable.","sim":"Y[i] = EN and (A == i). One-hot output; generalises to N:2^N."},{"id":"half_adder","name":"Half adder","cat":"Logic blocks","phase":2,"w":80,"h":64,"pins":[["in",0,25.0,-1,0],["in",0,39.0,-1,0],["out",80,25.0,1,0],["out",80,39.0,1,0]],"desc":"Two-bit adder cell.","sim":"S = A xor B, C = A and B."},{"id":"full_adder","name":"Full adder","cat":"Logic blocks","phase":2,"w":80,"h":80,"pins":[["in",0,26.0,-1,0],["in",0,40.0,-1,0],["in",0,54.0,-1,0],["out",80,33.0,1,0],["out",80,47.0,1,0]],"desc":"Ripple-carry building block.","sim":"S = A xor B xor CIN, COUT = majority(A, B, CIN)."},{"id":"srlatch","name":"SR latch","cat":"Sequential","phase":3,"w":80,"h":64,"pins":[["in",0,25.0,-1,0],["in",0,39.0,-1,0],["out",80,25.0,1,0],["out",80,39.0,1,0]],"desc":"Set / reset latch.","sim":"Q holds state; S=1 sets, R=1 resets, S=R=1 forbidden (flag it). Level sensitive, so it works inside the existing settle loop."},{"id":"dlatch","name":"D latch","cat":"Sequential","phase":3,"w":80,"h":64,"pins":[["in",0,25.0,-1,0],["in",0,39.0,-1,0],["out",80,25.0,1,0],["out",80,39.0,1,0]],"desc":"Transparent latch.","sim":"While EN=1, Q follows D; when EN falls Q keeps the last value."},{"id":"dff","name":"D flip-flop","cat":"Sequential","phase":3,"w":88,"h":88,"pins":[["in",0,37.0,-1,0],["in",0,51.0,-1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["in",44,0,0,-1],["in",44,88,0,1]],"desc":"Edge-triggered D flip-flop with async preset / clear.","sim":"On the rising edge of CLK, Q <- D. Needs previous-CLK memory per node and a two-phase tick: settle combinational logic, then commit all edges at once."},{"id":"jkff","name":"JK flip-flop","cat":"Sequential","phase":3,"w":88,"h":88,"pins":[["in",0,30.0,-1,0],["in",0,44.0,-1,0],["in",0,58.0,-1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["in",44,0,0,-1],["in",44,88,0,1]],"desc":"JK flip-flop.","sim":"Rising edge: 00 hold, 01 reset, 10 set, 11 toggle."},{"id":"tff","name":"T flip-flop","cat":"Sequential","phase":3,"w":88,"h":88,"pins":[["in",0,37.0,-1,0],["in",0,51.0,-1,0],["out",88,37.0,1,0],["out",88,51.0,1,0],["in",44,0,0,-1],["in",44,88,0,1]],"desc":"Toggle flip-flop.","sim":"Rising edge with T=1 toggles Q. Divide-by-2 when T is tied high."},{"id":"register4","name":"4-bit register","cat":"Sequential","phase":3,"w":96,"h":96,"pins":[["in",0,27.0,-1,0],["in",0,41.0,-1,0],["in",0,55.0,-1,0],["in",0,69.0,-1,0],["out",96,27.0,1,0],["out",96,41.0,1,0],["out",96,55.0,1,0],["out",96,69.0,1,0],["in",48,0,0,-1],["in",36,96,0,1],["in",60,96,0,1]],"desc":"Parallel-load register.","sim":"On rising CLK with EN=1, Q <- D (RST clears). Bit width is a parameter."},{"id":"counter4","name":"4-bit counter","cat":"Sequential","phase":3,"w":96,"h":96,"pins":[["in",0,34,-1,0],["in",0,48,-1,0],["in",0,62,-1,0],["out",96,20.0,1,0],["out",96,34.0,1,0],["out",96,48.0,1,0],["out",96,62.0,1,0],["out",96,76.0,1,0]],"desc":"Binary counter, drives displays directly.","sim":"On rising CLK with EN=1, count <- count + 1 (mod 2^N); CO pulses at wrap-around. RST clears."},{"id":"shiftreg4","name":"Shift register","cat":"Sequential","phase":3,"w":96,"h":80,"pins":[["in",0,33.0,-1,0],["in",0,47.0,-1,0],["out",96,19.0,1,0],["out",96,33.0,1,0],["out",96,47.0,1,0],["out",96,61.0,1,0]],"desc":"Serial-in, parallel-out shift register.","sim":"On rising CLK every stage takes the value of the previous one; SER enters stage 0."},{"id":"rom","name":"ROM 8x4","cat":"Memory","phase":4,"w":96,"h":80,"pins":[["in",0,26.0,-1,0],["in",0,40.0,-1,0],["in",0,54.0,-1,0],["out",96,19.0,1,0],["out",96,33.0,1,0],["out",96,47.0,1,0],["out",96,61.0,1,0]],"desc":"Read-only lookup table; makes decoders and microcode trivial.","sim":"Combinational read: D = mem[A]. Contents edited in a hex-grid dialog and saved with the project."},{"id":"ram","name":"RAM 8x4","cat":"Memory","phase":4,"w":112,"h":128,"pins":[["in",0,22.0,-1,0],["in",0,36.0,-1,0],["in",0,50.0,-1,0],["in",0,64.0,-1,0],["in",0,78.0,-1,0],["in",0,92.0,-1,0],["in",0,106.0,-1,0],["out",112,43.0,1,0],["out",112,57.0,1,0],["out",112,71.0,1,0],["out",112,85.0,1,0],["in",40,128,0,1],["in",72,128,0,1]],"desc":"Read/write memory.","sim":"Synchronous write on rising CLK when WE=1; asynchronous read of mem[A]. Contents shown in a live hex grid."},{"id":"splitter","name":"Bus splitter","cat":"Bus & wiring","phase":4,"w":48,"h":80,"pins":[["in",0,40,-1,0],["out",48,19.0,1,0],["out",48,33.0,1,0],["out",48,47.0,1,0],["out",48,61.0,1,0]],"desc":"Connects single-bit wires to a bus and back.","sim":"Unpacks an N-bit bus wire into N single-bit nets. Needs multi-bit wires (width attribute on a wire, drawn thicker)."},{"id":"merger","name":"Bus merger","cat":"Bus & wiring","phase":4,"w":48,"h":80,"pins":[["out",48,40,1,0],["in",0,19.0,-1,0],["in",0,33.0,-1,0],["in",0,47.0,-1,0],["in",0,61.0,-1,0]],"desc":"Connects single-bit wires to a bus and back.","sim":"Packs N single-bit nets into one N-bit bus wire. Needs multi-bit wires (width attribute on a wire, drawn thicker)."},{"id":"tunnel","name":"Tunnel (net label)","cat":"Bus & wiring","phase":2,"w":76,"h":32,"pins":[["in",0,16,-1,0]],"desc":"Named connection point; the best cure for wire spaghetti.","sim":"Every tunnel with the same name is electrically the same net. No wire is drawn between them, so big circuits stay readable. Resolved at compile time by merging nets."},{"id":"reroute","name":"Reroute point","cat":"Bus & wiring","phase":2,"w":20,"h":20,"pins":[["in",10.0,10.0,-1,0],["out",10.0,10.0,1,0]],"desc":"Draggable waypoint for tidying a wire. Zero logic, only geometry.","sim":"Stored as a vertex on the wire (not a component). Dragging it reshapes the route; Alt+click removes it."},{"id":"module","name":"Module (sub-circuit)","cat":"Organizers","phase":4,"w":112,"h":96,"pins":[["in",0,34.0,-1,0],["in",0,48.0,-1,0],["in",0,62.0,-1,0],["out",112,41.0,1,0],["out",112,55.0,1,0]],"desc":"Hierarchical block created from a selection. Pins come from the Port components inside it.","sim":"A saved sub-circuit used as a single part. At compile time it is flattened into the parent netlist (with unique prefixes), so all engines (table, music, scope) keep working unchanged. Double-click opens it for editing."},{"id":"port_in","name":"Module port (in)","cat":"Organizers","phase":4,"w":68,"h":32,"pins":[["out",68,16,1,0]],"desc":"Marks a terminal of the sub-circuit you are editing (input); becomes a pin on the Module block.","sim":"Only meaningful inside a module definition; the editor lists them top-to-bottom to order the Module pins."},{"id":"port_out","name":"Module port (out)","cat":"Organizers","phase":4,"w":68,"h":32,"pins":[["in",0,16,-1,0]],"desc":"Marks a terminal of the sub-circuit you are editing (output); becomes a pin on the Module block.","sim":"Only meaningful inside a module definition; the editor lists them top-to-bottom to order the Module pins."},{"id":"calcpad","name":"Calculator keypad","cat":"Inputs","phase":2,"w":196,"h":250,"pins":[["out",196,22,1,0],["out",196,38,1,0],["out",196,54,1,0],["out",196,70,1,0],["out",196,86,1,0],["out",196,102,1,0],["out",196,118,1,0],["out",196,134,1,0],["out",196,150,1,0],["out",196,166,1,0],["out",196,182,1,0],["out",196,198,1,0],["out",196,214,1,0],["out",196,230,1,0]],"desc":"A real labeled keypad: 0-9, + - × ÷ =, C, backspace, decimal point and sign. Press keys with the mouse or the physical keyboard (panel mode).","sim":"Outputs D0-D3 hold the last digit pressed (BCD); DIG is high while a digit key is held; ADD SUB MUL DIV EQ CLR DEL DOT NEG are each high while their key is held."}];
         PREVIEW_PARTS.forEach(p => {
             const L = LIVE[p.id];
             if (L) {                                                           // live display / input part: generated art, dynamic pins and size
@@ -2149,10 +2278,11 @@ document.querySelectorAll('input[name="view"]').forEach(radio => {
             DOM.canvasContainer.addEventListener('mousemove', handleMouseMove);
             DOM.canvasContainer.addEventListener('mouseup', handleMouseUp);
             DOM.canvasContainer.addEventListener('wheel', handleWheel, { passive: false });
-            const releaseButton = () => { if (state.pressedBtn) { const bc = state.components.find(x => x.id === state.pressedBtn); state.pressedBtn = null; if (bc) { bc.value = 0; refreshArt(bc); simulateLogic(); } } };
+            const releaseButton = () => { if (state.pressedKey) { const pk = state.pressedKey, kc = state.components.find(x => x.id === pk.id); state.pressedKey = null; if (kc) calcInput(kc, pk.key, false); }
+                if (state.pressedBtn) { const bc = state.components.find(x => x.id === state.pressedBtn); state.pressedBtn = null; if (bc) { bc.value = 0; refreshArt(bc); simulateLogic(); } } };
             window.addEventListener('mouseup', releaseButton, true); window.addEventListener('blur', releaseButton);
             DOM.canvasContainer.addEventListener('dblclick', (e) => {
-                const el = e.target.closest('.component'); if (!el) return;
+                if (state.panel) return; const el = e.target.closest('.component'); if (!el) return;
                 const c = state.components.find(x => x.id === parseInt(el.dataset.id)); if (!c) return;
                 const dd = COMP_DEFS[c.type]; if (dd && dd.dblclick) { dd.dblclick(c); return; }
                 if (c.type === 'BOOKMARK') goBookmark(c.id);
@@ -2500,6 +2630,8 @@ document.querySelectorAll('input[name="view"]').forEach(radio => {
                 }
 
                 // Push button: pressing the cap holds the output high until the mouse is released
+                const kh = e.target.closest('.kc-hit');
+                if (kh) { const kc = state.components.find(x => x.id === parseInt(kh.dataset.calc)); if (kc) { calcInput(kc, kh.dataset.k, true); state.pressedKey = { id: kc.id, key: kh.dataset.k }; } e.preventDefault(); return; }
                 const hit = e.target.closest('.btn-hit');
                 if (hit) { const bc = state.components.find(x => x.id === parseInt(hit.dataset.btn)); if (bc) { bc.value = 1; refreshArt(bc); simulateLogic(); state.pressedBtn = bc.id; } e.preventDefault(); return; }
                 const lhit = e.target.closest('.kp-hit, .dip-hit');                  // keypad arrows / bits and DIP switches
@@ -2507,6 +2639,7 @@ document.querySelectorAll('input[name="view"]').forEach(radio => {
                 // Switch: clicking the track flips it (latching, unlike the push button)
                 const swHit = e.target.closest('.sw-hit');
                 if (swHit) { toggleSwitch(parseInt(swHit.dataset.sw)); e.preventDefault(); return; }
+                if (state.panel) { state.mode = 'PAN'; state.dragStart = { x: e.clientX, y: e.clientY }; state.dragOffset = { ...state.transform }; return; }      // panel mode: dragging only pans
                 // Resize handle of notes / frames / banners
                 const rzh = e.target.closest('.rz');
                 if (rzh) { const rc = state.components.find(x => x.id === parseInt(rzh.parentElement.dataset.id)), sz = rc && compSizePx(rc);
@@ -2648,7 +2781,7 @@ document.querySelectorAll('input[name="view"]').forEach(radio => {
         function handleMouseUp(e) {
             if (state.mode === 'RESIZE') { state.mode = 'IDLE'; state.resize = null; saveState(); return; }
             if (e.button === 2) {
-                if (state.mode !== 'PAN' && !e.target.closest('button')) {
+                if (state.mode !== 'PAN' && !state.panel && !e.target.closest('button')) {
                     const compEl = e.target.closest('.component'), wireEl = e.target.classList && e.target.classList.contains('wire') ? e.target : null;
                     const hit = compEl ? parseInt(compEl.dataset.id) : (wireEl ? parseInt(wireEl.dataset.id) : null);
                     if (hit !== null && !state.selection.includes(hit)) { state.selection = [hit]; renderSelection(); renderWires(); }
@@ -3190,6 +3323,7 @@ document.querySelectorAll('input[name="view"]').forEach(radio => {
             netWires().forEach(w => { const src = cmap.get(w.from.compId), t = ins[w.to.compId]; if (src && t) t[w.to.portIdx] = t[w.to.portIdx] | outBit(src, w.from.portIdx); });   // what each part receives: tunnels, buses and reroute points resolved, zero delay
             state.components.forEach(c => {
                 if (TRANSPARENT.has(c.type)) { const tv = transValue(c); if (c.value !== tv) { c.value = tv; changed = true; updateVisuals(c); } return; }
+                if (c.type === 'CALCPAD') { const r = !!ins[c.id][0]; if (c._rdy !== r) { c._rdy = r; refreshArt(c); } return; }                              // the keypad's RDY input
                 const role = roleOf(c); if (role === 'source' || role === 'organizer' || role === 'preview') return;   // value is set by the user / a property
                 let nv = 0; const i = ins[c.id], a = i[0] || 0;
                 switch (c.type) {
@@ -3228,7 +3362,7 @@ document.querySelectorAll('.node').forEach(el => {
     }
     h ? el.classList.add('high') : el.classList.remove('high');
 });
-triVisuals(); scopeUpdate();
+triVisuals(); scopeUpdate(); calcTick();
 
         }
 
@@ -3412,9 +3546,9 @@ triVisuals(); scopeUpdate();
             };
             state._anim = requestAnimationFrame(step);
         }
-        function fitToCircuit(onlySelection) {
+        function fitToCircuit(onlySelection, subset) {
             hideContextMenu();
-            let comps = onlySelection === true ? selComps() : state.components;
+            let comps = subset || (onlySelection === true ? selComps() : state.components);
             if (!comps.length) comps = state.components;
             const r = DOM.canvasContainer.getBoundingClientRect();
             if (!comps.length) { animateView({ x: 0, y: 0, scale: 1 }); return; }
@@ -3651,7 +3785,7 @@ triVisuals(); scopeUpdate();
         const lsDel = (k) => { try { localStorage.removeItem(k); } catch (e) { } };
         const projIndex = () => { try { const a = JSON.parse(lsGet(PK.index) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
         const projUid = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-        const projVolatile = new Set(['_label', '_color', '_addr', 'z', 'contention']);
+        const projVolatile = new Set(['_label', '_color', '_addr', 'z', 'contention', '_rdy', '_paced']);
         const projReplacer = (k, v) => projVolatile.has(k) ? undefined : v;
         const projCount = (p) => p.circuit.components.length + Object.values(p.circuit.modules || {}).reduce((n, d) => n + ((d && d.comps) || []).length, 0);
 
@@ -3718,7 +3852,7 @@ triVisuals(); scopeUpdate();
         function applyProject(p) {
             state.editStack = []; updateModuleBanner();
             state.components = p.circuit.components; state.wires = p.circuit.wires; state.nextId = p.circuit.nextId; state.modules = p.circuit.modules || {};
-            MOD.clones.clear(); MOD.wires.clear(); MOD.last = null; SCOPE_BUF.clear();
+            MOD.clones.clear(); MOD.wires.clear(); MOD.last = null; SCOPE_BUF.clear(); CALC_DOWN.clear(); CALC_Q.clear(); state.components.forEach(c => { if (c.type === 'CALCPAD') c.value &= 15; });
             state.transform = { ...p.view };
             if (state.wireMode !== p.settings.wireMode) toggleWireMode();
             state.boxWireMode = p.settings.boxWireMode;
@@ -3885,6 +4019,55 @@ triVisuals(); scopeUpdate();
             window.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); [...e.dataTransfer.files].forEach(f => f.text().then(t => projImportText(t, f.name))); });
         }
         window.openProjectManager = openProjectManager;
+
+        // ================= panel (use) mode =================
+        // The circuit as a device: only parts flagged "Show on panel" remain (inputs and displays by default), wires / pins / library are hidden and editing is locked.
+        // Positions are the canvas positions, so you design the face by arranging those parts together. Esc or P leaves; the previous view is restored.
+        function applyPanelVisibility() { state.components.forEach(c => { const el = document.getElementById(`comp-${c.id}`); if (el) el.classList.toggle('off-panel', state.panel && !onPanel(c)); }); }
+        function fitPanel() { const cs = state.components.filter(onPanel); if (cs.length) fitToCircuit(false, cs); }
+        function panelBar() {
+            let b = document.getElementById('panel-bar');
+            if (!state.panel) { if (b) b.remove(); return; }
+            if (!b) { b = document.createElement('div'); b.id = 'panel-bar'; document.body.appendChild(b); }
+            b.innerHTML = `<span>Panel mode</span><span style="opacity:.7;font-weight:500">interact with the circuit \u00b7 <b>Esc</b> to edit</span><button id="panel-fit">Fit</button><button id="panel-exit" class="primary">Edit</button>`;
+            b.querySelector('#panel-fit').onclick = fitPanel; b.querySelector('#panel-exit').onclick = () => setPanelMode(false);
+            ['mousedown', 'wheel', 'contextmenu'].forEach(ev => b.addEventListener(ev, e => e.stopPropagation()));
+        }
+        function setPanelMode(on, quiet) {
+            if (!!on === !!state.panel) return;
+            if (on) {
+                if (state.editStack.length) { toast('Finish editing the module first.'); return; }
+                if (!state.components.some(onPanel)) { toast('Nothing to show yet \u2014 add switches, buttons or displays, or tick \u201cShow on panel\u201d on a part.'); return; }
+                hideContextMenu(); state.selection = []; renderSelection(); renderWires(); updatePropsPanel();
+                state.panelPrev = { ...state.transform }; state.panel = true; document.body.classList.add('panel-mode'); applyPanelVisibility(); panelBar(); fitPanel();
+            } else {
+                hotkeyReleaseAll(); state.panel = false; document.body.classList.remove('panel-mode'); applyPanelVisibility(); panelBar();
+                if (!quiet && state.panelPrev) animateView(state.panelPrev);
+            }
+            const bt = document.getElementById('btn-panel'); if (bt) { bt.classList.toggle('bg-indigo-50', state.panel); bt.classList.toggle('text-indigo-600', state.panel); }
+        }
+        // hotkeys: any panel part whose definition has `hotkey.match(c, keyName) -> id|false` takes part; down/up receive that id. Keys held when panel mode ends are released.
+        const HOT = new Map();                                              // physical key name -> [{ c, id }] currently held
+        function hotkeyDown(e) {
+            const name = eventKeyName(e), hits = [];
+            state.components.forEach(c => { const hk = (COMP_DEFS[c.type] || {}).hotkey; if (!hk || !onPanel(c)) return; const id = hk.match(c, name); if (id) hits.push({ c, id }); });
+            if (!hits.length) return false;
+            e.preventDefault(); e.stopImmediatePropagation(); if (e.repeat || HOT.has(name)) return true;
+            HOT.set(name, hits); hits.forEach(h => COMP_DEFS[h.c.type].hotkey.down(h.c, h.id)); return true;
+        }
+        function hotkeyUp(e) { const name = eventKeyName(e), hits = HOT.get(name); if (!hits) return; HOT.delete(name); hits.forEach(h => { if (state.components.includes(h.c)) COMP_DEFS[h.c.type].hotkey.up(h.c, h.id); }); }
+        function hotkeyReleaseAll() { HOT.forEach(hits => hits.forEach(h => { if (state.components.includes(h.c)) COMP_DEFS[h.c.type].hotkey.up(h.c, h.id); })); HOT.clear(); }
+        window.addEventListener('keyup', hotkeyUp, true); window.addEventListener('blur', hotkeyReleaseAll);
+        window.setPanelMode = setPanelMode;
+        window.addEventListener('keydown', (e) => {                        // capture phase: runs before the editor's own shortcuts
+            const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName), k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+            if (!state.panel) { if (!typing && !mod && !e.altKey && !e.repeat && k === 'p' && canvasActive()) { e.preventDefault(); setPanelMode(true); } return; }
+            if (typing) return;
+            if (e.key !== 'Escape' && !mod && !e.altKey && hotkeyDown(e)) return;
+            if (e.key === 'Escape' || (k === 'p' && !mod)) { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) setPanelMode(false); return; }
+            if ((k === 'f' && !mod) || e.key === 'Home') { e.preventDefault(); e.stopImmediatePropagation(); fitPanel(); return; }
+            if (e.key === 'Delete' || (k === 'r' && !mod) || (mod && ['a', 'd', 'z', 'y'].includes(k))) { e.preventDefault(); e.stopImmediatePropagation(); }
+        }, true);
 
         init();
         projInit();
