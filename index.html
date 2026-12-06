@@ -2085,7 +2085,7 @@
         // ---- inventory panel: every part, by category (collapsible) ----
         const LIB_CATS = ['Inputs', 'Outputs', 'Gates', 'Logic blocks', 'Sequential', 'Memory', 'Bus & wiring', 'Organizers'];
         const LIB_WORKING = { 'Inputs': ['SWITCH', 'BUTTON', 'CONST'], 'Outputs': ['BULB', 'PROBE', 'LEDBAR', 'SEG7RAW'], 'Gates': ['AND', 'OR', 'NOT', 'NAND', 'NOR', 'XOR', 'XNOR', 'BUF'],
-                              'Bus & wiring': ['JUNCTION'], 'Organizers': ['NOTE', 'FRAME', 'BANNER', 'BOOKMARK'] };
+                              'Logic blocks': ['ENCODER', 'DECODER', 'DEMUX', 'MUXN'], 'Bus & wiring': ['JUNCTION'], 'Organizers': ['NOTE', 'FRAME', 'BANNER', 'BOOKMARK'] };
         const libCollapsed = {};
         const isReal = (p) => !!(BLOCKS[p.id] || LIVE[p.id]);
         const pvType = (p) => BLOCKS[p.id] ? BLOCKS[p.id].type : LIVE[p.id] ? LIVE[p.id].type : 'PV_' + p.id;
@@ -3074,7 +3074,7 @@ document.querySelectorAll('input[name="view"]').forEach(radio => {
             const nextOf = (i) => { const o = seqOf[i]; if (!o) return 0; const S = o.S, n = S.ninOf(o.c), idle = S.idleOf(o.c), a = []; for (let q = 0; q < n; q++) a.push(src[i][q] && src[i][q].length ? pin(val, i, q) : (idle.includes(q) ? 1 : 0)); return S.next(a, S.decode(val[i], o.c), true, o.c); };      // next state, as an integer
             const getOut = (j) => outNext[j] >= 0 ? (nextOf(outIdx[j]) >> outNext[j]) & 1 : val[outIdx[j]];                    // an output is a node's value, or a memory element's next state
             const f = (t, v, i) => {                                                 // evaluate node i of kind t from the value array v (any number of input pins)
-                if (t >= 20) { const B = BLOCK_LIST[t - 20], a = []; for (let q = 0; q < B.nin; q++) a.push(pin(v, i, q));    // multi-output block: pack outputs into a bitmask
+                if (t >= 20) { const B = BLOCK_LIST[t - 20], a = []; for (let q = 0, nq = B.nInOf ? B.nInOf(comps[i]) : B.nin; q < nq; q++) a.push(pin(v, i, q));    // multi-output block: pack outputs into a bitmask
                     const o = B.ev(a, comps[i]); let r = 0; for (let k = 0; k < o.length; k++) if (o[k]) r |= 1 << k; return r; }
                 if (t === 3) return pin(v, i, 0) ? 0 : 1;
                 if (t >= 8) return pin(v, i, 0);                                     // BULB, BUF, PROBE, JUNCTION: pass pin 0 through
@@ -4019,6 +4019,60 @@ triVisuals(); scopeUpdate(); calcTick();
             window.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); [...e.dataTransfer.files].forEach(f => f.text().then(t => projImportText(t, f.name))); });
         }
         window.openProjectManager = openProjectManager;
+
+        // ================= configurable logic blocks =================
+        // Encoders, decoders and selectors whose pin counts follow their settings. They plug into the same three engines as every logic block:
+        // ev(inputs) for the simulator and the truth table, ex(inputExpressions) for the expression tab. Pin order is LSB first (like the existing MUX4).
+        const range = (n) => Array.from({ length: n }, (_, k) => k), log2i = (n) => Math.round(Math.log2(n));
+        const pset = (c, k, d, lo, hi) => { const v = +((c.params || {})[k]); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d; };
+        const minterm = (e, t, off, k) => range(k).reduce((acc, b) => xAnd(acc, ((t >> b) & 1) ? e[off + b] : xNot(e[off + b])), '1');
+        const selOf = (a, off, k) => range(k).reduce((s, b) => s | (a[off + b] ? (1 << b) : 0), 0);
+        function dynLayout(c, S) {
+            const ni = S.nIn(c), no = S.nOut(c), n = Math.max(ni, no, 2), H = Math.max(72, 40 + 16 * n), off = (m) => (n - m) * 8;
+            return { W: 96, H, ins: range(ni).map(k => 36 + off(ni) + 16 * k), outs: range(no).map(k => 36 + off(no) + 16 * k) };
+        }
+        function dynSvg(c, S) {
+            const L = dynLayout(c, S), il = S.inL(c), ol = S.outL(c), ttl = escHtml(S.title(c));
+            let g = `<defs><linearGradient id="db${c.id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46587c"/><stop offset="1" stop-color="#27324a"/></linearGradient></defs>`
+                + `<rect x="12" y="4" width="72" height="${L.H - 8}" rx="7" fill="url(#db${c.id})" stroke="#9db0d6" stroke-width="2"/><rect x="12" y="4" width="72" height="9" rx="4" fill="#7c93c4"/>`
+                + `<text x="48" y="23" font-family="${MONO}" font-size="${ttl.length > 11 ? 6.4 : 7.6}" font-weight="800" text-anchor="middle" fill="#e6edff">${ttl}</text>`;
+            L.ins.forEach((y, k) => { g += `<line x1="0" y1="${y}" x2="12" y2="${y}" stroke="#8aa0a3" stroke-width="3"/><text x="17" y="${y + 3}" font-family="${MONO}" font-size="7.2" font-weight="700" fill="#c9d6f2">${escHtml(il[k])}</text>`; });
+            L.outs.forEach((y, k) => { g += `<line x1="84" y1="${y}" x2="96" y2="${y}" stroke="#8aa0a3" stroke-width="3"/><text x="79" y="${y + 3}" font-family="${MONO}" font-size="7.2" font-weight="700" text-anchor="end" fill="#c9d6f2">${escHtml(ol[k])}</text>`; });
+            return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${L.W} ${L.H}" width="100%" height="100%" style="overflow:visible">${g}</svg>`;
+        }
+        function registerDynBlock(type, S) {
+            const B = { type, nin: 0, nout: 0, nInOf: S.nIn, ev: S.ev, ex: S.ex }; B.code = 20 + BLOCK_LIST.length; BLOCK_LIST.push(B); BLOCK_BY_TYPE[type] = B;
+            GATE_TYPES[type] = { inputs: 0, outputs: 0 };
+            COMP_DEFS[type] = { name: S.name, cat: 'Logic blocks', custom: true, block: true, thumb: S.thumb, tile: S.name, rotatable: false, nIn: S.nIn, nOut: S.nOut,
+                size: (c) => { const L = dynLayout(c, S); return [L.W, L.H]; },
+                pins: (c) => { const L = dynLayout(c, S); return L.ins.map((y, k) => ({ kind: 'in', idx: k, x: 0, y, dir: [-1, 0] })).concat(L.outs.map((y, k) => ({ kind: 'out', idx: k, x: L.W, y, dir: [1, 0] }))); },
+                defaults: { params: S.defaults }, params: S.params, rebuildOn: S.params.map(p => p.key), render: (c, art) => { art.innerHTML = dynSvg(c, S); } };
+        }
+        const encN = (c) => { const v = pset(c, 'inputs', 4, 2, 16); return [2, 4, 8, 16].includes(v) ? v : 4; };
+        registerDynBlock('ENCODER', { name: 'Priority encoder', thumb: 'encoder', defaults: { inputs: 4 }, params: [{ key: 'inputs', label: 'Inputs', type: 'enum', values: [2, 4, 8, 16] }],
+            nIn: encN, nOut: (c) => log2i(encN(c)) + 1, title: (c) => `PRIORITY ${encN(c)}:${log2i(encN(c))}`,
+            inL: (c) => range(encN(c)).map(k => 'I' + k), outL: (c) => [...range(log2i(encN(c))).map(k => 'Y' + k), 'V'],
+            ev: (i) => { let k = -1; for (let j = i.length - 1; j >= 0; j--) if (i[j]) { k = j; break; } return [...range(log2i(i.length)).map(b => (k >= 0 && ((k >> b) & 1)) ? 1 : 0), k >= 0 ? 1 : 0]; },       // the highest active input wins; V = any input
+            ex: (e) => { const n = e.length, win = e.map((x, k) => { let hi = '0'; for (let j = k + 1; j < n; j++) hi = xOr(hi, e[j]); return xAnd(x, xNot(hi)); });
+                return [...range(log2i(n)).map(b => win.reduce((acc, w, k) => ((k >> b) & 1) ? xOr(acc, w) : acc, '0')), e.reduce((a, x) => xOr(a, x), '0')]; } });
+        const decBits = (c) => pset(c, 'bits', 2, 1, 4), decEn = (c) => !!(c.params || {}).enable;
+        registerDynBlock('DECODER', { name: 'Decoder (N to 2\u207f)', thumb: 'decoder', defaults: { bits: 2, enable: false }, params: [{ key: 'bits', label: 'Select bits', type: 'enum', values: [1, 2, 3, 4] }, { key: 'enable', label: 'Enable pin', type: 'bool' }],
+            nIn: (c) => decBits(c) + (decEn(c) ? 1 : 0), nOut: (c) => 1 << decBits(c), title: (c) => `DECODER ${decBits(c)}:${1 << decBits(c)}`,
+            inL: (c) => [...range(decBits(c)).map(k => 'A' + k), ...(decEn(c) ? ['EN'] : [])], outL: (c) => range(1 << decBits(c)).map(k => 'Y' + k),
+            ev: (i, c) => { const k = decBits(c), on = !decEn(c) || i[k], s = selOf(i, 0, k); return range(1 << k).map(t => (on && t === s) ? 1 : 0); },
+            ex: (e, c) => { const k = decBits(c); return range(1 << k).map(t => decEn(c) ? xAnd(e[k], minterm(e, t, 0, k)) : minterm(e, t, 0, k)); } });
+        const dmxBits = (c) => pset(c, 'bits', 2, 1, 3);
+        registerDynBlock('DEMUX', { name: 'Demultiplexer', thumb: 'demux', defaults: { bits: 2 }, params: [{ key: 'bits', label: 'Select bits', type: 'enum', values: [1, 2, 3] }],
+            nIn: (c) => 1 + dmxBits(c), nOut: (c) => 1 << dmxBits(c), title: (c) => `DEMUX 1:${1 << dmxBits(c)}`,
+            inL: (c) => ['D', ...range(dmxBits(c)).map(k => 'A' + k)], outL: (c) => range(1 << dmxBits(c)).map(k => 'Y' + k),
+            ev: (i, c) => { const k = dmxBits(c), s = selOf(i, 1, k); return range(1 << k).map(t => (t === s && i[0]) ? 1 : 0); },
+            ex: (e, c) => range(1 << dmxBits(c)).map(t => xAnd(e[0], minterm(e, t, 1, dmxBits(c)))) });
+        const muxSel = (c) => pset(c, 'sel', 2, 1, 4);
+        registerDynBlock('MUXN', { name: 'Multiplexer (N:1)', thumb: 'mux_n', defaults: { sel: 2 }, params: [{ key: 'sel', label: 'Select bits', type: 'enum', values: [1, 2, 3, 4] }],
+            nIn: (c) => (1 << muxSel(c)) + muxSel(c), nOut: () => 1, title: (c) => `MUX ${1 << muxSel(c)}:1`,
+            inL: (c) => [...range(1 << muxSel(c)).map(k => 'I' + k), ...range(muxSel(c)).map(k => 'S' + k)], outL: () => ['Y'],
+            ev: (i, c) => { const k = muxSel(c), n = 1 << k; return [i[selOf(i, n, k)] ? 1 : 0]; },
+            ex: (e, c) => { const k = muxSel(c), n = 1 << k; return [range(n).reduce((acc, t) => xOr(acc, xAnd(e[t], minterm(e, t, n, k))), '0')]; } });
 
         // ================= panel (use) mode =================
         // The circuit as a device: only parts flagged "Show on panel" remain (inputs and displays by default), wires / pins / library are hidden and editing is locked.
